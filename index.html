@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>ЕКЦ 109: Хаос на линии</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  body {
+    background-color: #1e272e;
+    color: #fff;
+    font-family: Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    overflow: hidden;
+  }
+  #ui-bar {
+    width: 800px;
+    background: #2f3640;
+    padding: 12px 20px;
+    border-radius: 12px 12px 0 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 3px solid #192a56;
+    font-size: 17px;
+    font-weight: bold;
+  }
+  .stat { display: flex; align-items: center; gap: 6px; }
+  #combo-badge {
+    color: #fbc531;
+    font-size: 15px;
+    min-width: 95px;
+  }
+  button {
+    background: #e84118;
+    color: white;
+    border: none;
+    padding: 8px 16px;
+    border-radius: 6px;
+    font-size: 15px;
+    font-weight: bold;
+    cursor: pointer;
+  }
+  button:hover { background: #c23616; }
+  canvas {
+    background: #dcdde1;
+    border-radius: 0 0 12px 12px;
+    display: block;
+  }
+  #controls-hint {
+    margin-top: 10px;
+    color: #a4b0be;
+    font-size: 14px;
+  }
+</style>
+</head>
+<body>
+
+<div id="ui-bar">
+  <div class="stat">Счет: <span id="score">0</span> <span id="combo-badge"></span></div>
+  <div class="stat">SLA: <span id="sla">100%</span> (<span id="lives">3</span>)</div>
+  <div class="stat">Смена: <span id="timer">90</span> с</div>
+  <button onclick="this.blur(); resetGame();">Заново</button>
+</div>
+
+<canvas id="gameCanvas" width="800" height="560"></canvas>
+<div id="controls-hint">Управление: <b>WASD / Стрелки</b> — бег | <b>Пробел</b> (нажать или удерживать у стола) — действие</div>
+
+<script>
+window.onerror = function(msg, url, line) {
+  alert("Ошибка в коде на строке " + line + ": " + msg);
+};
+
+var canvas = document.getElementById('gameCanvas');
+var ctx = canvas.getContext('2d');
+
+function drawBox(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+var audioCtx = null;
+function playSound(type) {
+  try {
+    if (!audioCtx) {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) audioCtx = new AC();
+    }
+    if (!audioCtx) return;
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    var osc = audioCtx.createOscillator();
+    var gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    var now = audioCtx.currentTime;
+
+    if (type === 'pickup') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.exponentialRampToValueAtTime(880, now + 0.1);
+      gain.gain.setValueAtTime(0.15, now);
+      gain.gain.exponentialRampToValueAtTime(0.01, now + 0.1);
+      osc.start(now); osc.stop(now + 0.1);
+    } else if (type === 'work') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(320, now);
+      gain.gain.setValueAtTime(0.05, now);
+      gain.gain.exponentialRampToValueAtTime(0.01, now + 0.05);
+      osc.start(now); osc.stop(now + 0.05);
+    } else if (type === 'done') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(587, now);
+      osc.frequency.setValueAtTime(880, now + 0.1);
+      gain.gain.setValueAtTime(0.2, now);
+      gain.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
+      osc.start(now); osc.stop(now + 0.3);
+    } else if (type === 'fail') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(180, now);
+      osc.frequency.linearRampToValueAtTime(90, now + 0.35);
+      gain.gain.setValueAtTime(0.25, now);
+      gain.gain.exponentialRampToValueAtTime(0.01, now + 0.35);
+      osc.start(now); osc.stop(now + 0.35);
+    } else if (type === 'coffee') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(400, now);
+      osc.frequency.exponentialRampToValueAtTime(1200, now + 0.25);
+      gain.gain.setValueAtTime(0.15, now);
+      gain.gain.exponentialRampToValueAtTime(0.01, now + 0.25);
+      osc.start(now); osc.stop(now + 0.25);
+    } else if (type === 'lag') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(240, now);
+      osc.frequency.setValueAtTime(150, now + 0.15);
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
+      osc.start(now); osc.stop(now + 0.3);
+    }
+  } catch (e) {}
+}
+
+var STATIONS = [
+  { id: 'phone',  x: 70,  y: 180, w: 110, h: 80, color: '#4cd137', label: 'Принять звонок', icon: '📞' },
+  { id: 'kb',     x: 70,  y: 380, w: 110, h: 80, color: '#00a8ff', label: '2-ая линия',     icon: '🎧' },
+  { id: 'crm',    x: 620, y: 180, w: 110, h: 80, color: '#fbc531', label: 'Жардем',         icon: '💻' },
+  { id: 'coffee', x: 620, y: 380, w: 110, h: 80, color: '#8c7ae6', label: 'Кофемашина',     icon: '☕' },
+  { id: 'finish', x: 325, y: 465, w: 150, h: 70, color: '#e84118', label: 'Заявка решена!', icon: '✅' }
+];
+
+var PHRASES = [
+  "Нету горячей воды",
+  "Отлов бродячих собак",
+  "Нету электричества",
+  "Нет отопления",
+  "Григорьевна: Где мой автобус?!"
+];
+
+var player, requests, score, combo, lives, timeLeft, gameState, floatingTexts, shakeTime, keys, workSoundTimer;
+var zhardemLagTimer, zhardemLagCooldown, rushHourAnnounced;
+
+function resetGame() {
+  player = {
+    x: 400, y: 300, r: 22,
+    baseSpeed: 260,
+    energy: 100,
+    holding: null,
+    workProgress: 0
+  };
+  requests = [];
+  floatingTexts = [];
+  score = 0;
+  combo = 0;
+  lives = 3;
+  timeLeft = 90;
+  shakeTime = 0;
+  workSoundTimer = 0;
+  zhardemLagTimer = 0;
+  zhardemLagCooldown = 22;
+  rushHourAnnounced = false;
+  gameState = 'playing';
+  keys = {};
+  spawnRequest();
+  updateUI();
+}
+
+function spawnRequest() {
+  if (requests.length >= 3 || gameState !== 'playing') return;
+  var templates = [
+    ['kb', 'crm', 'finish'],
+    ['crm', 'finish'],
+    ['kb', 'finish'],
+    ['crm', 'kb', 'finish']
+  ];
+  var steps = templates[Math.floor(Math.random() * templates.length)].slice();
+  var phrase = PHRASES[Math.floor(Math.random() * PHRASES.length)];
+  var isVip = phrase.indexOf("Григорьевна") !== -1;
+  var maxTime = isVip ? 24 : (26 + steps.length * 4);
+  requests.push({
+    id: Math.random(),
+    phrase: phrase,
+    isVip: isVip,
+    steps: steps,
+    currentStepIndex: 0,
+    timeLeft: maxTime,
+    maxTime: maxTime,
+    taken: false
+  });
+}
+
+function addFloatingText(text, x, y, color) {
+  floatingTexts.push({ text: text, x: x, y: y, color: color || '#fff', alpha: 1, vy: -45 });
+}
+
+function updateUI() {
+  document.getElementById('score').innerText = score;
+  document.getElementById('combo-badge').innerText = combo > 1 ? ('🔥 x' + combo) : '';
+  document.getElementById('timer').innerText = Math.ceil(timeLeft);
+  var slaPercent = Math.max(0, Math.round((lives / 3) * 100));
+  document.getElementById('sla').innerText = slaPercent + '%';
+  document.getElementById('lives').innerText = '❤️'.repeat(lives) + '🖤'.repeat(3 - lives);
+}
+
+window.addEventListener('keydown', function(e) {
+  keys[e.code] = true;
+  if (e.code === 'Space' || e.keyCode === 32) {
+    e.preventDefault();
+    handleActionPress();
+  }
+});
+
+window.addEventListener('keyup', function(e) {
+  keys[e.code] = false;
+  if (e.code === 'Space' || e.keyCode === 32) {
+    player.workProgress = 0;
+  }
+});
+
+function getNearStation() {
+  for (var i = 0; i < STATIONS.length; i++) {
+    var st = STATIONS[i];
+    var pad = 28;
+    if (player.x > st.x - pad && player.x < st.x + st.w + pad &&
+        player.y > st.y - pad && player.y < st.y + st.h + pad) {
+      return st;
+    }
+  }
+  return null;
+}
+
+function handleActionPress() {
+  if (gameState !== 'playing') return;
+  var st = getNearStation();
+  if (!st) return;
+
+  if (st.id === 'phone' && !player.holding) {
+    var waitingRequest = null;
+    for (var i = 0; i < requests.length; i++) {
+      if (!requests[i].taken) { waitingRequest = requests[i]; break; }
+    }
+    if (waitingRequest) {
+      waitingRequest.taken = true;
+      player.holding = waitingRequest;
+      playSound('pickup');
+      addFloatingText(waitingRequest.isVip ? 'Алло, Григорьевна!' : 'Звонок принят!', player.x, player.y - 30, '#4cd137');
+    } else {
+      addFloatingText('Нет звонков!', player.x, player.y - 30, '#7f8fa6');
+    }
+  }
+
+  if (st.id === 'finish' && player.holding) {
+    var reqStep = player.holding.steps[player.holding.currentStepIndex];
+    if (reqStep === 'finish') {
+      var isFast = (player.holding.timeLeft / player.holding.maxTime) > 0.5;
+      if (isFast) {
+        combo++;
+      } else {
+        combo = 0;
+      }
+      var basePts = player.holding.isVip ? 200 : 100;
+      var bonusPts = combo > 1 ? (combo - 1) * 30 : 0;
+      var totalPts = basePts + bonusPts;
+      score += totalPts;
+      playSound('done');
+
+      var label = '+' + totalPts + '! Заявка решена!';
+      if (combo > 1) label = '+' + totalPts + ' (Серия x' + combo + '!)';
+      addFloatingText(label, player.x, player.y - 35, '#4cd137');
+
+      requests = requests.filter(function(t) { return t.id !== player.holding.id; });
+      player.holding = null;
+      updateUI();
+      if (requests.length === 0) spawnRequest();
+    } else {
+      playSound('fail');
+      addFloatingText('Заявка не доделана!', player.x, player.y - 30, '#e84118');
+    }
+  }
+}
+
+var lastTime = performance.now();
+var spawnTimer = 0;
+
+function update(dt) {
+  if (gameState !== 'playing') return;
+
+  timeLeft -= dt;
+  if (timeLeft <= 0) {
+    timeLeft = 0;
+    gameState = 'win';
+    playSound('done');
+    updateUI();
+    return;
+  }
+
+  // Час пик на последних 20 секундах
+  if (timeLeft <= 20 && !rushHourAnnounced) {
+    rushHourAnnounced = true;
+playSound('lag');
+addFloatingText('⚡ ЧАС ПИК! Звонки идут чаще!', 400, 150, '#fbc531');
+}
+var currentSpawnInterval = timeLeft <= 20 ? 4.5 : 6.5;
+spawnTimer += dt;
+if (spawnTimer > currentSpawnInterval) {
+spawnTimer = 0;
+spawnRequest();
+}
+// Случайное зависание Жардема
+if (zhardemLagTimer > 0) {
+zhardemLagTimer -= dt;
+if (zhardemLagTimer <= 0) {
+zhardemLagTimer = 0;
+addFloatingText('✅ Жардем отвис!', 675, 165, '#4cd137');
+}
+} else {
+zhardemLagCooldown -= dt;
+if (zhardemLagCooldown <= 0) {
+zhardemLagTimer = 6.0;
+zhardemLagCooldown = 26 + Math.random() * 6;
+playSound('lag');
+addFloatingText('⚠️ Жардем завис! (x2 время)', 675, 165, '#e84118');
+}
+}
+if (shakeTime > 0) shakeTime -= dt;
+var dx = 0, dy = 0;
+if (keys['ArrowUp'] || keys['KeyW']) dy -= 1;
+if (keys['ArrowDown'] || keys['KeyS']) dy += 1;
+if (keys['ArrowLeft'] || keys['KeyA']) dx -= 1;
+if (keys['ArrowRight'] || keys['KeyD']) dx += 1;
+if (dx !== 0 || dy !== 0) {
+var len = Math.sqrt(dx * dx + dy * dy);
+dx /= len; dy /= len;
+player.energy = Math.max(15, player.energy - dt * 5.5);
+var speedFactor = 0.55 + (player.energy / 100) * 0.45;
+player.x += dx * player.baseSpeed * speedFactor * dt;
+player.y += dy * player.baseSpeed * speedFactor * dt;
+player.x = Math.max(player.r + 10, Math.min(canvas.width - player.r - 10, player.x));
+player.y = Math.max(125 + player.r, Math.min(canvas.height - player.r - 10, player.y));
+}
+var st = getNearStation();
+if (keys['Space'] && st) {
+if (st.id === 'coffee' && player.energy < 100) {
+player.workProgress += dt;
+workSoundTimer += dt;
+if (workSoundTimer > 0.2) { playSound('work'); workSoundTimer = 0; }
+if (player.workProgress >= 1.2) {
+player.energy = 100;
+player.workProgress = 0;
+playSound('coffee');
+addFloatingText('Бодрость 100%! ☕', player.x, player.y - 35, '#fbc531');
+}
+} else if (player.holding && (st.id === 'kb' || st.id === 'crm')) {
+var reqStep = player.holding.steps[player.holding.currentStepIndex];
+if (reqStep === st.id) {
+var speedMult = (st.id === 'crm' && zhardemLagTimer > 0) ? 0.5 : 1.0;
+player.workProgress += dt * speedMult;
+workSoundTimer += dt;
+if (workSoundTimer > 0.25) { playSound('work'); workSoundTimer = 0; }
+if (player.workProgress >= 1.5) {
+player.holding.currentStepIndex++;
+player.workProgress = 0;
+playSound('pickup');
+var msg = st.id === 'kb' ? 'Уточнено на 2-ой линии!' : 'Внесено в Жардем!';
+addFloatingText(msg, player.x, player.y - 35, '#00a8ff');
+}
+}
+}
+} else {
+player.workProgress = 0;
+}
+for (var i = requests.length - 1; i >= 0; i--) {
+var t = requests[i];
+t.timeLeft -= dt;
+if (t.timeLeft <= 0) {
+if (player.holding && player.holding.id === t.id) player.holding = null;
+requests.splice(i, 1);
+lives--;
+combo = 0;
+shakeTime = 0.4;
+playSound('fail');
+addFloatingText(t.isVip ? 'Григорьевна в ярости! -SLA' : 'Клиент в ярости! -SLA', 400, 160, '#e84118');
+if (lives <= 0) {
+lives = 0;
+gameState = 'gameover';
+}
+if (requests.length === 0 && gameState === 'playing') spawnRequest();
+}
+}
+for (var j = floatingTexts.length - 1; j >= 0; j--) {
+var ft = floatingTexts[j];
+ft.y += ft.vy * dt;
+ft.alpha -= dt * 0.9;
+if (ft.alpha <= 0) floatingTexts.splice(j, 1);
+}
+updateUI();
+}
+function getStepIcon(step) {
+if (step === 'kb') return '🎧';
+if (step === 'crm') return '💻';
+if (step === 'finish') return '✅';
+return '❓';
+}
+function draw() {
+ctx.save();
+if (shakeTime > 0) {
+var dx = (Math.random() - 0.5) * 12;
+var dy = (Math.random() - 0.5) * 12;
+ctx.translate(dx, dy);
+}
+ctx.fillStyle = '#f5f6fa';
+ctx.fillRect(0, 0, canvas.width, canvas.height);
+ctx.strokeStyle = '#dcdde1';
+ctx.lineWidth = 1;
+for (var x = 0; x < canvas.width; x += 40) {
+ctx.beginPath(); ctx.moveTo(x, 110); ctx.lineTo(x, canvas.height); ctx.stroke();
+}
+for (var y = 110; y < canvas.height; y += 40) {
+ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke();
+}
+// Верхняя панель заявок
+ctx.fillStyle = '#353b48';
+ctx.fillRect(0, 0, canvas.width, 115);
+for (var idx = 0; idx < requests.length; idx++) {
+var t = requests[idx];
+var cardW = 245;
+var cardH = 95;
+var cardX = 20 + idx * 260;
+var cardY = 10;
+ctx.fillStyle = t.taken ? '#2f3640' : (t.isVip ? '#fff9db' : '#ffffff');
+drawBox(cardX, cardY, cardW, cardH, 8);
+ctx.fill();
+ctx.lineWidth = t.isVip ? 4 : 3;
+ctx.strokeStyle = t.taken ? '#4cd137' : (t.isVip ? '#e84118' : '#fbc531');
+ctx.stroke();
+ctx.textAlign = 'left';
+ctx.fillStyle = t.taken ? '#f5f6fa' : '#2f3640';
+ctx.font = 'bold 12px sans-serif';
+ctx.fillText((t.isVip ? '👵 ' : '📞 ') + t.phrase, cardX + 8, cardY + 22);
+ctx.font = '22px sans-serif';
+for (var sIdx = 0; sIdx < t.steps.length; sIdx++) {
+var step = t.steps[sIdx];
+var iconX = cardX + 15 + sIdx * 48;
+var iconY = cardY + 58;
+if (sIdx < t.currentStepIndex) {
+ctx.globalAlpha = 0.3;
+} else if (sIdx === t.currentStepIndex) {
+ctx.fillStyle = 'rgba(251, 197, 49, 0.3)';
+ctx.fillRect(iconX - 4, iconY - 22, 32, 30);
+}
+ctx.fillText(getStepIcon(step), iconX, iconY);
+ctx.globalAlpha = 1;
+if (sIdx < t.steps.length - 1) {
+ctx.font = '14px sans-serif';
+ctx.fillStyle = '#7f8fa6';
+ctx.fillText('➔', iconX + 30, iconY - 4);
+ctx.font = '22px sans-serif';
+}
+}
+var pct = Math.max(0, t.timeLeft / t.maxTime);
+ctx.fillStyle = '#718093';
+ctx.fillRect(cardX + 10, cardY + 75, cardW - 20, 10);
+ctx.fillStyle = pct > 0.5 ? '#4cd137' : (pct > 0.25 ? '#fbc531' : '#e84118');
+ctx.fillRect(cardX + 10, cardY + 75, (cardW - 20) * pct, 10);
+}
+// Рабочие станции
+var nearSt = getNearStation();
+for (var s = 0; s < STATIONS.length; s++) {
+var st = STATIONS[s];
+var isLagging = (st.id === 'crm' && zhardemLagTimer > 0);
+ctx.fillStyle = isLagging ? '#e84118' : st.color;
+drawBox(st.x, st.y, st.w, st.h, 10);
+ctx.fill();
+if (nearSt && nearSt.id === st.id) {
+ctx.lineWidth = 4;
+ctx.strokeStyle = '#2f3640';
+ctx.stroke();
+}
+ctx.font = '28px sans-serif';
+ctx.textAlign = 'center';
+ctx.fillText(isLagging ? '⏳' : st.icon, st.x + st.w / 2, st.y + 38);
+ctx.fillStyle = '#fff';
+ctx.font = 'bold 13px sans-serif';
+ctx.fillText(isLagging ? 'Жардем лагает!' : st.label, st.x + st.w / 2, st.y + 62);
+}
+// Игрок
+ctx.fillStyle = '#273c75';
+ctx.beginPath();
+ctx.arc(player.x, player.y, player.r, 0, Math.PI * 2);
+ctx.fill();
+ctx.lineWidth = 3;
+ctx.strokeStyle = '#fff';
+ctx.stroke();
+ctx.font = '24px sans-serif';
+ctx.textAlign = 'center';
+ctx.fillText('🧑‍💻', player.x, player.y + 8);
+// Полоска энергии
+ctx.fillStyle = '#2f3640';
+ctx.fillRect(player.x - 20, player.y + 26, 40, 6);
+ctx.fillStyle = player.energy > 35 ? '#00a8ff' : '#e84118';
+ctx.fillRect(player.x - 20, player.y + 26, 40 * (player.energy / 100), 6);
+// Иконка следующего шага над игроком
+if (player.holding) {
+var nextStep = player.holding.steps[player.holding.currentStepIndex];
+ctx.fillStyle = '#fff';
+drawBox(player.x - 24, player.y - 56, 48, 30, 6);
+ctx.fill();
+ctx.strokeStyle = '#2f3640';
+ctx.lineWidth = 2;
+ctx.stroke();
+ctx.font = '18px sans-serif';
+ctx.fillText(getStepIcon(nextStep), player.x, player.y - 35);
+}
+// Прогресс-бар работы у стола
+if (player.workProgress > 0 && nearSt) {
+var maxP = nearSt.id === 'coffee' ? 1.2 : 1.5;
+var pPct = Math.min(1, player.workProgress / maxP);
+ctx.fillStyle = '#2f3640';
+ctx.fillRect(player.x - 30, player.y - 72, 60, 10);
+ctx.fillStyle = '#4cd137';
+ctx.fillRect(player.x - 30, player.y - 72, 60 * pPct, 10);
+}
+// Всплывающие тексты
+for (var f = 0; f < floatingTexts.length; f++) {
+var ft = floatingTexts[f];
+ctx.globalAlpha = Math.max(0, ft.alpha);
+ctx.font = 'bold 18px sans-serif';
+ctx.textAlign = 'center';
+ctx.fillStyle = '#2f3640';
+ctx.fillText(ft.text, ft.x + 1, ft.y + 1);
+ctx.fillStyle = ft.color;
+ctx.fillText(ft.text, ft.x, ft.y);
+ctx.globalAlpha = 1;
+}
+// Экран конца игры
+if (gameState !== 'playing') {
+ctx.fillStyle = 'rgba(30, 39, 46, 0.85)';
+ctx.fillRect(0, 0, canvas.width, canvas.height);
+ctx.fillStyle = '#fff';
+ctx.textAlign = 'center';
+ctx.font = 'bold 36px sans-serif';
+if (gameState === 'win') {
+ctx.fillText('🎉 СМЕНА ОКОНЧЕНА!', canvas.width / 2, 230);
+ctx.font = '22px sans-serif';
+ctx.fillText('Ваш результат: ' + score + ' очков | SLA: ' + Math.round((lives / 3) * 100) + '%', canvas.width / 2, 280);
+} else {
+ctx.fillStyle = '#e84118';
+ctx.fillText('🔥 ЛИНИЯ УПАЛА (SLA 0%)!', canvas.width / 2, 230);
+ctx.fillStyle = '#fff';
+ctx.font = '22px sans-serif';
+ctx.fillText('Клиенты в ярости. Набрано очков: ' + score, canvas.width / 2, 280);
+}
+ctx.font = '18px sans-serif';
+ctx.fillStyle = '#fbc531';
+ctx.fillText('Нажмите кнопку «Заново» сверху, чтобы начать новую смену', canvas.width / 2, 340);
+}
+ctx.restore();
+}
+function loop(now) {
+var dt = Math.min(0.1, (now - lastTime) / 1000);
+lastTime = now;
+update(dt);
+draw();
+requestAnimationFrame(loop);
+}
+resetGame();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
